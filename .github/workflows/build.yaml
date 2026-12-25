@@ -51,6 +51,8 @@ jobs:
           run: echo run identifier ${{ inputs.id }}
     build:
         runs-on: ubuntu-latest
+        env:
+            HAS_KEYSTORE: ${{ secrets.KEYSTORE != '' }}
         steps:
             - name: Checkout repo
               uses: actions/checkout@v4
@@ -121,17 +123,28 @@ jobs:
               run: chmod +x ./gradlew
             - name: Decode Keystore
               id: decode_keystore
+              if: env.HAS_KEYSTORE == 'true'
               uses: timheuer/base64-to-file@v1.2.4
               with:
                   fileName: 'android_keystore.jks'
                   fileDir: '/home/runner/work/AndroidRestrictedWebView/AndroidRestrictedWebView/app/keystore/'
                   encodedString: ${{ secrets.KEYSTORE }}
+            - name: Create temporary signing key
+              # Without the signing secrets, sign with a key made for this run only.
+              # An APK built this way can't update an installed one: uninstall that first.
+              if: env.HAS_KEYSTORE != 'true'
+              run: |
+                  mkdir -p app/keystore
+                  keytool -genkeypair -keystore app/keystore/android_keystore.jks -storetype PKCS12 \
+                    -alias temporary -storepass temporary -keypass temporary \
+                    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Restricted WebView"
+                  echo "::warning::No KEYSTORE secret, so this APK is signed with a temporary key. Uninstall any older copy before installing it."
             - name: Build APK
               run: ./gradlew assembleRelease
               env:
-                  SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-                  SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-                  SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+                  SIGNING_KEY_ALIAS: ${{ env.HAS_KEYSTORE == 'true' && secrets.SIGNING_KEY_ALIAS || 'temporary' }}
+                  SIGNING_KEY_PASSWORD: ${{ env.HAS_KEYSTORE == 'true' && secrets.SIGNING_KEY_PASSWORD || 'temporary' }}
+                  SIGNING_STORE_PASSWORD: ${{ env.HAS_KEYSTORE == 'true' && secrets.SIGNING_STORE_PASSWORD || 'temporary' }}
                   APPLICATION_ID: ${{ env.APPLICATION_ID }}
                   APP_NAME: ${{ inputs.app_name }}
                   VIEW_MODE: ${{ inputs.view_mode }}
