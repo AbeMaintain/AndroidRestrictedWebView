@@ -14,6 +14,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.util.Log;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
@@ -21,6 +22,7 @@ import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebChromeClient.CustomViewCallback;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebSettings.PluginState;
@@ -273,6 +275,18 @@ public class MainActivity extends Activity {
     }
     
     private class HelloWebViewClient extends WebViewClient {
+        // Host of the page being opened. Set on a background thread, read on the UI thread.
+        private volatile String mPageHost;
+
+        @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if (request.isForMainFrame()) {
+                mPageHost = request.getUrl().getHost();
+            }
+            return super.shouldInterceptRequest(view, request); // calls the String version below
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(final WebView view, final String url) {
             String host = Uri.parse(url).getHost();
@@ -338,6 +352,13 @@ public class MainActivity extends Activity {
                 handler.proceed();
             } else {
                 handler.cancel();
+                String failedHost = Uri.parse(error.getUrl()).getHost();
+                Log.w("RestrictedWebView", "SSL error " + error.getPrimaryError() + " from " + failedHost + ", issuer " + issuerName);
+                // This is also called for trackers, images and so on. They stay blocked,
+                // but only a bad certificate on the page itself replaces the page.
+                if (mPageHost != null && !mPageHost.equalsIgnoreCase(failedHost)) {
+                    return;
+                }
                 view.loadData("<html><body><h1 style='color: grey'>SSL Error</h1></body></html>", "text/html; charset=utf-8", "UTF-8");
                 if (Objects.equals(issuerName, "NetFree")) {
                     Toast.makeText(view.getContext(), "טיפ: נראה שלא מותקנת תעודת אבטחה של נטפרי", Toast.LENGTH_LONG).show();
